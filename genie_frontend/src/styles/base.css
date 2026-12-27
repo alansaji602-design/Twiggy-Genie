@@ -36,6 +36,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 button:disabled { cursor: default; opacity: 0.55; }
 :focus-visible { outline: 3px solid var(--aubergine); outline-offset: 2px; border-radius: 6px; }
 .landing :focus-visible, .topbar :focus-visible { outline-color: var(--haldi); }
+.dialog :focus-visible { outline-color: var(--aubergine); }
+::placeholder { color: #6b6170; opacity: 1; }
 
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -87,7 +89,7 @@ legend { font-size: 1.1875rem; margin-bottom: 6px; padding: 0; }
 
 .dialog {
   border: 0; padding: 0; border-radius: 18px; width: min(520px, calc(100vw - 24px));
-  max-height: min(860px, calc(100dvh - 24px)); background: #f6f8f9; color: inherit;
+  max-height: min(860px, calc(100dvh - 24px)); background: #f6f8f9; color: var(--ink);
 }
 .dialog.wide { width: min(760px, calc(100vw - 24px)); }
 .dialog::backdrop { background: rgb(43 16 51 / 0.6); }

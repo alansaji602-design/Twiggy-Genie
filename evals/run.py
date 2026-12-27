@@ -15,6 +15,7 @@ import math
 import re
 import statistics
 import subprocess
+import sys
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -24,9 +25,10 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "backend" / "dataset"
-RESTAURANTS = {r["id"]: r for r in json.loads((DATA / "restaurants.json").read_text())}
+RESTAURANTS = {r["id"]: r for r in json.loads(
+    (DATA / "restaurants.json").read_text(encoding="utf-8"))}
 DISHES = {d["id"]: d | {"place": RESTAURANTS[d["restaurant_id"]]}
-          for d in json.loads((DATA / "dishes.json").read_text())}
+          for d in json.loads((DATA / "dishes.json").read_text(encoding="utf-8"))}
 
 # What each sample sentence means, written by hand. {} means any dish the user may eat.
 WANTS = {
@@ -304,7 +306,7 @@ def run_phrasing(customer: Customer, case: dict, profile: dict) -> list[str]:
 def all_cases() -> list[dict]:
     """The official samples, our traps, and more ways of saying things."""
     cases = []
-    for i in json.loads((DATA / "intents.json").read_text()):
+    for i in json.loads((DATA / "intents.json").read_text(encoding="utf-8")):
         cases.append({"id": f"S{i['id']:02}", "kind": kind_of(i["expect"]), "text": i["text"],
                       "profile": i["profile"], "run": lambda c, i=i: run_sample(c, i)})
     for n, (name, profile, check) in enumerate(TRAPS, 1):
@@ -312,7 +314,7 @@ def all_cases() -> list[dict]:
                       "run": check})
     # "tuned" wordings were unseen in the baseline run and then used to improve the rules.
     # "unseen" wordings have never been used for tuning, so they show how well Genie generalises.
-    wordings = json.loads((ROOT / "evals" / "phrasings.json").read_text())
+    wordings = json.loads((ROOT / "evals" / "phrasings.json").read_text(encoding="utf-8"))
     for group, letter in (("tuned", "P"), ("unseen", "U")):
         for n, p in enumerate(wordings[group], 1):
             avoid = p.get("want", {}).get("avoid")  # said in the message, unknown to the profile
@@ -388,6 +390,7 @@ def table(report: dict) -> str:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows terminals cannot print ₹ by default
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--delay", type=float, default=0, help="seconds between cases")
@@ -407,7 +410,7 @@ def main() -> None:
     new_file = f"{datetime.now():%Y%m%d-%H%M}-{args.name}.json"
     path = args.resume or ROOT / "evals" / "results" / new_file
     if args.resume:
-        report = json.loads(path.read_text())
+        report = json.loads(path.read_text(encoding="utf-8"))
     path.parent.mkdir(exist_ok=True)
     finished = {r["id"] for r in report["results"]}
     for case in all_cases()[:args.limit]:
@@ -416,17 +419,19 @@ def main() -> None:
         result = run_case(args.url, case)
         report["results"].append(result)
         report["summary"] = summarise(report["results"])
-        path.write_text(json.dumps(report, indent=1, ensure_ascii=False))  # saved after every case
+        # saved after every case
+        path.write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
         print("pass" if result["ok"] else "FAIL", case["id"], case["text"][:60],
               "" if result["ok"] else result["problems"] + result["unsafe"])
         time.sleep(args.delay)
     print("\n" + table(report) + f"\n\nSaved to {path}")
     if args.readme:
         readme = ROOT / "README.md"
-        start, end = "<!-- evals:start -->", "<!-- evals:end -->"
-        text = readme.read_text()
+        block = "evals" if local else "evals-live"  # local and live runs have separate tables
+        start, end = f"<!-- {block}:start -->", f"<!-- {block}:end -->"
+        text = readme.read_text(encoding="utf-8")
         head, tail = text.split(start)[0], text.split(end)[1]
-        readme.write_text(f"{head}{start}\n{table(report)}\n{end}{tail}")
+        readme.write_text(f"{head}{start}\n{table(report)}\n{end}{tail}", encoding="utf-8")
 
 
 if __name__ == "__main__":

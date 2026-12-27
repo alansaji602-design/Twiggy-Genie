@@ -130,8 +130,10 @@ def data():
     """The raw dataset, read directly so tests do not trust the code they are testing."""
     from pathlib import Path
     folder = Path(__file__).resolve().parents[1] / "dataset"
-    restaurants = {r["id"]: r for r in json.loads((folder / "restaurants.json").read_text())}
-    dishes = json.loads((folder / "dishes.json").read_text())
+    text = {name: (folder / f"{name}.json").read_text(encoding="utf-8")
+            for name in ("restaurants", "dishes")}
+    restaurants = {r["id"]: r for r in json.loads(text["restaurants"])}
+    dishes = json.loads(text["dishes"])
     for dish in dishes:
         dish["restaurant"] = restaurants[dish["restaurant_id"]]
     return dishes

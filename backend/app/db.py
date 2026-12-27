@@ -44,11 +44,11 @@ def _open_pool() -> ConnectionPool:
 def _prepare_database(conn) -> None:
     """Create missing tables and load the dataset once. The lock stops two servers racing."""
     conn.execute("SELECT pg_advisory_xact_lock(727001)")
-    conn.execute(Path(__file__).with_name("schema.sql").read_text())
+    conn.execute(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
     if conn.execute("SELECT count(*) AS n FROM dishes").fetchone()["n"]:
         return
-    restaurants = json.loads((DATASET_DIR / "restaurants.json").read_text())
-    dishes = json.loads((DATASET_DIR / "dishes.json").read_text())
+    restaurants = json.loads((DATASET_DIR / "restaurants.json").read_text(encoding="utf-8"))
+    dishes = json.loads((DATASET_DIR / "dishes.json").read_text(encoding="utf-8"))
     with conn.cursor() as cur:
         for table, rows in (("restaurants", restaurants), ("dishes", dishes)):
             columns = list(rows[0])

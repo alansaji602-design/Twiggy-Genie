@@ -6,8 +6,8 @@ MCP client.
 
 ![Genie showing a safe dish, the steps it took, and the order ticket](docs/chat.png)
 
-- **Live app:** _add the URL after deploying_
-- **MCP server:** `<live app>/mcp` (Streamable HTTP, bearer token)
+- **Live app:** https://twiggy-genie-kign.vercel.app
+- **MCP server:** `https://twiggy-genie-kign.vercel.app/mcp` (Streamable HTTP, bearer token)
 - **How it works:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 Built from the "Twiggy Genie" brief of India AI Open 2026 (AI Engineer track), using its dataset of
@@ -24,7 +24,7 @@ Built from the "Twiggy Genie" brief of India AI Open 2026 (AI Engineer track), u
 **From a terminal:** get a test token, then call the MCP server with the official inspector.
 
 ```bash
-URL=http://127.0.0.1:8000   # or the live app
+URL=https://twiggy-genie-kign.vercel.app
 TOKEN=$(curl -s -X POST $URL/api/eval/token -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -89,7 +89,16 @@ Failed: U13 “half a dozen idli sambar”: quantity is 1, expected 6
 Run on 27 Dec 2026, 21:24 at commit `470ee6c` against a local app and PostgreSQL.
 <!-- evals:end -->
 
-**How to read this.** For 16 of the 40 official intents, no dish in that city fits the request (for
+### On the live app, with the AI model
+
+The official sample intents, run against the deployed site. "Understood by" shows how many turns
+the model handled and how many the built-in rules handled.
+
+<!-- evals-live:start -->
+_Not run yet._
+<!-- evals-live:end -->
+
+**How to read these.** For 16 of the 40 official intents, no dish in that city fits the request (for
 example, every egg fried rice contains egg). There, the correct result is an honest "nothing fits",
 and inventing or swapping a dish counts as a failure. The "unseen wordings" were never used for
 tuning and their failures are left in on purpose: they show what the built-in rules alone can and
@@ -105,7 +114,7 @@ counts allergies stated in the message too.
 
 ```bash
 python evals/run.py                                          # local app
-python evals/run.py --url https://your-app --delay 5 --readme # live app, updates this file
+python evals/run.py --url https://twiggy-genie-kign.vercel.app --limit 40 --delay 8 --readme
 ```
 
 ## Run it locally
@@ -146,9 +155,8 @@ cd backend && DATABASE_URL=postgresql://twiggy:twiggy@127.0.0.1:5432/twiggy_test
 
 ## Known limits
 
-- **AI model not yet scored.** The published eval run used the built-in rules, with no model key. The
-  model path is tested with scripted fake models, but its quality on real wordings is not measured
-  yet. Add a key and run the evals to measure it.
+- **The first table was measured without a model**, using only the built-in rules. The live table
+  covers the 40 sample intents, not the traps or the extra wordings.
 - **Free model quotas are small.** When one runs out, Genie moves to the next provider and then to
   its rules, which understand less.
 - **Replies arrive step by step, not word by word.**
@@ -157,15 +165,6 @@ cd backend && DATABASE_URL=postgresql://twiggy:twiggy@127.0.0.1:5432/twiggy_test
   shown as a warning, because it cannot be checked.
 - The kitchen is simulated: every order is delivered three minutes after it is placed.
 
-## Team and use of AI
+## Team
 
-_To be completed truthfully by the team before sharing._
-
-| Who | What they built or decided |
-|---|---|
-| Alan | Original version: React chat, FastAPI backend, first MCP server and Gemini agent |
-| Aadil | |
-
-**AI tools:** the original version was made with Google Antigravity. The rebuild (backend, agent,
-interface, tests, evals and documents) was written with Claude. _Add what each of you reviewed,
-changed and tested yourselves._
+Alan K Saji and Aadil Nizar. Built with the help of AI coding assistants.

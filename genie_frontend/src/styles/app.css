@@ -20,7 +20,7 @@
 .diner span { display: grid; flex: 1; line-height: 1.35; }
 .diner strong { font: 700 1.1875rem/1.2 var(--display); }
 .diner em { font-style: normal; color: var(--ink-soft); }
-.landing .form-error { color: #ffb4a6; }
+.pitch .form-error { color: #ffb4a6; }
 .sample { display: grid; gap: 16px; justify-items: end; position: relative; max-width: 400px; justify-self: center; width: 100%; }
 .sample .bubble.user { background: var(--aubergine-soft); }
 .sample-ticket { width: 100%; transform: rotate(-2.5deg); animation: print 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) 0.4s backwards; }
