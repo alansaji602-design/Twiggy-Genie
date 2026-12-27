@@ -15,6 +15,7 @@ export default defineConfig({
       '/cart': 'http://127.0.0.1:8001',
       '/orders': 'http://127.0.0.1:8001',
       '/genie': 'http://127.0.0.1:8001',
+      '/remote-mcp': 'http://127.0.0.1:8002',
       '/health': 'http://127.0.0.1:8001',
     },
   },

@@ -3,12 +3,13 @@ import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from app.auth_dependencies import get_current_user_id
+from app.auth_dependencies import bearer_scheme, get_current_user_id
 from app.routes.mcp_bridge_routes import _open_mcp_session
 
 router = APIRouter(prefix="/genie", tags=["Genie AI"])
@@ -302,6 +303,7 @@ async def _execute_model_tool_call(
 async def genie_chat(
     request: GenieChatRequest,
     current_user_id: str = Depends(get_current_user_id),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
     api_key, model_name = _get_gemini_config()
 
@@ -391,7 +393,7 @@ async def genie_chat(
 
         if needs_mcp:
             try:
-                async with _open_mcp_session() as session:
+                async with _open_mcp_session(credentials.credentials) as session:
                     await _run_calls(session)
             except HTTPException:
                 raise

@@ -3,16 +3,15 @@ import os
 
 import httpx2
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, Field
 
-from app.auth_dependencies import get_current_user_id
+from app.auth_dependencies import bearer_scheme, get_current_user_id
 
 
 router = APIRouter(prefix="/mcp", tags=["MCP"])
-
-MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://127.0.0.1:8002/mcp")
 
 ALLOWED_TOOLS = {
     "search_restaurants",
@@ -36,24 +35,29 @@ USER_SCOPED_TOOLS = {
 }
 
 
-def _get_mcp_auth_headers() -> dict[str, str]:
-    token = os.getenv("MCP_AUTH_TOKEN")
-    if not token:
-        raise HTTPException(
-            status_code=500,
-            detail="MCP authentication token is not configured"
-        )
-    return {"Authorization": f"Bearer {token}"}
+def _resolve_mcp_server_url() -> str:
+    """Resolve MCP endpoint URL dynamically from Vercel service binding MCP_SERVER_URL."""
+    raw = (os.getenv("MCP_SERVER_URL") or "http://127.0.0.1:8002").rstrip("/")
+    if raw.endswith("/remote-mcp") or raw.endswith("/mcp"):
+        return raw
+    return f"{raw}/remote-mcp"
 
 
 @asynccontextmanager
-async def _open_mcp_session():
-    headers = _get_mcp_auth_headers()
+async def _open_mcp_session(bearer_token: str | None = None):
+    if not bearer_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication token is required to call MCP",
+        )
+
+    headers = {"Authorization": f"Bearer {bearer_token}"}
     timeout = httpx2.Timeout(30.0, read=300.0)
+    mcp_url = _resolve_mcp_server_url()
 
     async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http_client:
         async with streamable_http_client(
-            MCP_SERVER_URL,
+            mcp_url,
             http_client=http_client
         ) as (read_stream, write_stream):
             async with ClientSession(read_stream, write_stream) as session:
@@ -67,9 +71,12 @@ class MCPCallRequest(BaseModel):
 
 
 @router.get("/tools")
-async def list_mcp_tools():
+async def list_mcp_tools(
+    current_user_id: str = Depends(get_current_user_id),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+):
     try:
-        async with _open_mcp_session() as session:
+        async with _open_mcp_session(credentials.credentials) as session:
             result = await session.list_tools()
 
             return {
@@ -97,6 +104,7 @@ async def list_mcp_tools():
 async def call_mcp_tool(
     request: MCPCallRequest,
     current_user_id: str = Depends(get_current_user_id),
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
 ):
     if request.tool_name not in ALLOWED_TOOLS:
         raise HTTPException(
@@ -113,7 +121,7 @@ async def call_mcp_tool(
         arguments["user_id"] = current_user_id
 
     try:
-        async with _open_mcp_session() as session:
+        async with _open_mcp_session(credentials.credentials) as session:
             result = await session.call_tool(
                 request.tool_name,
                 arguments=arguments

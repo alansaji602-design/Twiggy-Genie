@@ -1,44 +1,109 @@
-import hmac
 import os
 
 import httpx
-import uvicorn
+import jwt
+from jwt.exceptions import PyJWTError
 from mcp.server import MCPServer
+from mcp.server.auth.middleware.auth_context import (
+    AuthContextMiddleware,
+    get_access_token,
+)
 from mcp.server.auth.middleware.bearer_auth import (
     BearerAuthBackend,
     RequireAuthMiddleware,
 )
 from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.types import Receive, Scope, Send
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8001").rstrip("/")
-HOST = os.getenv("HOST", "0.0.0.0")
-PORT = int(os.getenv("PORT", "8002"))
+# Must match backend/app/services/auth_service.py
+JWT_ALGORITHM = "HS256"
+MCP_PATH = "/remote-mcp"
 
 mcp = MCPServer("Twiggy Genie")
 
 
-class StaticBearerTokenVerifier(TokenVerifier):
-    """Verify incoming Bearer tokens against MCP_AUTH_TOKEN using constant-time compare."""
+class JWTBearerTokenVerifier(TokenVerifier):
+    """Verify per-user JWTs issued by Twiggy backend using TWIGGY_SECRET_KEY."""
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        expected_token = os.getenv("MCP_AUTH_TOKEN")
-        if not expected_token:
+        secret = os.getenv("TWIGGY_SECRET_KEY")
+        if not secret:
             return None
 
-        if not hmac.compare_digest(token, expected_token):
+        try:
+            payload = jwt.decode(
+                token,
+                secret,
+                algorithms=[JWT_ALGORITHM],
+            )
+        except PyJWTError:
             return None
+
+        user_id = payload.get("sub")
+        if not user_id or not isinstance(user_id, str):
+            return None
+
+        exp = payload.get("exp")
+        expires_at = int(exp) if isinstance(exp, (int, float)) else None
 
         return AccessToken(
             token=token,
-            client_id="twiggy-backend",
+            client_id="twiggy-user",
             scopes=["mcp:access"],
+            subject=user_id,
+            expires_at=expires_at,
+            claims=payload,
         )
 
 
-class _HTTPRequireAuthGate:
-    """Apply RequireAuthMiddleware to HTTP/WebSocket traffic while passing lifespan through."""
+def _get_authenticated_user_id() -> str:
+    """Extract the verified user_id (JWT sub) from MCP auth context."""
+    access_token = get_access_token()
+    if not access_token or not access_token.subject:
+        raise PermissionError("Authentication required")
+    return access_token.subject
+
+
+def _build_transport_security() -> TransportSecuritySettings:
+    """Build host/origin security settings compatible with Vercel deployments and bindings.
+
+    If ALLOWED_MCP_HOSTS is configured (comma-separated), strict DNS rebinding host
+    validation is enabled with those hosts plus Vercel deployment hosts and localhost.
+    Otherwise, DNS rebinding host checks are disabled because Vercel internal service
+    bindings use dynamic, non-static hostnames and every HTTP request requires a valid
+    per-user Bearer JWT.
+    """
+    configured_hosts = os.getenv("ALLOWED_MCP_HOSTS", "")
+    explicit_hosts = [
+        h.strip() for h in configured_hosts.split(",") if h.strip()
+    ]
+    if not explicit_hosts:
+        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
+
+    allowed_hosts = list(explicit_hosts)
+    for env_name in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_BRANCH_URL"):
+        value = (os.getenv(env_name) or "").strip()
+        if value and value not in allowed_hosts:
+            allowed_hosts.append(value)
+
+    for local_host in ("127.0.0.1:*", "localhost:*", "[::1]:*"):
+        if local_host not in allowed_hosts:
+            allowed_hosts.append(local_host)
+
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=allowed_hosts,
+        validate_origin=False,
+    )
+
+
+class _PathNormalizeAndAuthGate:
+    """Normalize /remote-mcp/ trailing slash and enforce JWT auth on HTTP/WS traffic.
+
+    Passes ASGI lifespan events directly through so StreamableHTTPSessionManager runs cleanly.
+    """
 
     def __init__(self, app, required_scopes: list[str]):
         self.app = app
@@ -46,22 +111,44 @@ class _HTTPRequireAuthGate:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path == f"{MCP_PATH}/":
+                scope = dict(scope)
+                scope["path"] = MCP_PATH
+                scope["raw_path"] = MCP_PATH.encode("ascii")
             await self.auth_app(scope, receive, send)
             return
         await self.app(scope, receive, send)
 
 
-def create_authenticated_app(host: str = HOST):
-    """Build the Streamable HTTP ASGI app protected by MCP_AUTH_TOKEN on every request."""
-    base_app = mcp.streamable_http_app(host=host)
-    protected_app = _HTTPRequireAuthGate(base_app, required_scopes=["mcp:access"])
+def create_app():
+    """Build the stateless Streamable HTTP ASGI app protected by per-user JWT auth."""
+    base_app = mcp.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        stateless_http=True,
+        json_response=True,
+        transport_security=_build_transport_security(),
+        host="0.0.0.0",
+    )
+    # Middleware execution order (outer -> inner):
+    # 1. AuthenticationMiddleware verifies Bearer JWT and populates scope["user"]
+    # 2. AuthContextMiddleware sets contextvar for get_access_token() inside tools
+    # 3. _PathNormalizeAndAuthGate enforces RequireAuthMiddleware (401 on missing/invalid/expired)
+    # 4. base_app handles stateless Streamable HTTP MCP requests on /remote-mcp
+    protected_app = _PathNormalizeAndAuthGate(base_app, required_scopes=["mcp:access"])
+    context_app = AuthContextMiddleware(protected_app)
     return AuthenticationMiddleware(
-        protected_app,
-        backend=BearerAuthBackend(StaticBearerTokenVerifier()),
+        context_app,
+        backend=BearerAuthBackend(JWTBearerTokenVerifier()),
     )
 
 
-def backend_request(method, path, **kwargs):
+def _get_backend_url() -> str:
+    """Resolve backend base URL dynamically from Vercel service binding BACKEND_URL."""
+    return (os.getenv("BACKEND_URL") or "http://127.0.0.1:8001").rstrip("/")
+
+
+def backend_request(method: str, path: str, **kwargs):
     try:
         internal_key = os.getenv("TWIGGY_INTERNAL_API_KEY")
 
@@ -71,7 +158,7 @@ def backend_request(method, path, **kwargs):
 
         response = httpx.request(
             method,
-            f"{BACKEND_URL}{path}",
+            f"{_get_backend_url()}{path}",
             timeout=20,
             headers=headers,
             **kwargs
@@ -132,17 +219,18 @@ def get_menu(restaurant_id: str):
 
 @mcp.tool()
 def add_to_cart(
-    user_id: str,
     restaurant_id: str,
     dish_id: str,
-    quantity: int = 1
+    quantity: int = 1,
+    user_id: str = "",
 ):
-    """Add a dish to a user's shopping cart."""
+    """Add a dish to the authenticated user's shopping cart."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "POST",
         "/cart/add",
         json={
-            "user_id": user_id,
+            "user_id": authenticated_user_id,
             "restaurant_id": restaurant_id,
             "dish_id": dish_id,
             "quantity": quantity
@@ -151,65 +239,61 @@ def add_to_cart(
 
 
 @mcp.tool()
-def view_cart(user_id: str):
-    """View a user's shopping cart and total price."""
+def view_cart(user_id: str = ""):
+    """View the authenticated user's shopping cart and total price."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "GET",
-        f"/cart/{user_id}"
+        f"/cart/{authenticated_user_id}"
     )
 
 
 @mcp.tool()
-def preview_order(user_id: str):
-    """Create an order preview and return a confirmation ID."""
+def preview_order(user_id: str = ""):
+    """Create an order preview and return a confirmation ID for the authenticated user."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "POST",
         "/orders/preview",
-        json={"user_id": user_id}
+        json={"user_id": authenticated_user_id}
     )
 
 
 @mcp.tool()
-def place_order(user_id: str, confirmation_id: str):
-    """Place an order using a valid order preview confirmation ID."""
+def place_order(confirmation_id: str, user_id: str = ""):
+    """Place an order using a valid order preview confirmation ID for the authenticated user."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "POST",
         "/orders/place",
         json={
-            "user_id": user_id,
+            "user_id": authenticated_user_id,
             "confirmation_id": confirmation_id
         }
     )
 
 
 @mcp.tool()
-def track_order(order_id: str, user_id: str):
-    """Check the status of an order belonging to a user."""
+def track_order(order_id: str, user_id: str = ""):
+    """Check the status of an order belonging to the authenticated user."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "GET",
         f"/orders/{order_id}",
-        params={"user_id": user_id}
+        params={"user_id": authenticated_user_id}
     )
 
 
 @mcp.tool()
-def cancel_order(order_id: str, user_id: str):
-    """Cancel an eligible order belonging to the specified user."""
+def cancel_order(order_id: str, user_id: str = ""):
+    """Cancel an eligible order belonging to the authenticated user."""
+    authenticated_user_id = _get_authenticated_user_id()
     return backend_request(
         "POST",
         f"/orders/{order_id}/cancel",
-        json={"user_id": user_id}
+        json={"user_id": authenticated_user_id}
     )
 
 
-if __name__ == "__main__":
-    if not os.getenv("MCP_AUTH_TOKEN"):
-        raise RuntimeError(
-            "MCP_AUTH_TOKEN environment variable is not configured"
-        )
-
-    uvicorn.run(
-        create_authenticated_app(host=HOST),
-        host=HOST,
-        port=PORT,
-    )
+# Top-level ASGI app for Vercel Python/FastAPI service entrypoint (`server:app`).
+app = create_app()

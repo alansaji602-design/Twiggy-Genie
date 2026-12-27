@@ -1,17 +1,50 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "fastapi",
-      "entrypoint": "app.main:app"
-    },
     "genie_frontend": {
       "root": "genie_frontend",
       "framework": "vite"
+    },
+    "backend": {
+      "root": "backend",
+      "framework": "fastapi",
+      "entrypoint": "app.main:app",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "mcp_server",
+          "format": "url",
+          "env": "MCP_SERVER_URL"
+        }
+      ]
+    },
+    "mcp_server": {
+      "root": "mcp_server",
+      "framework": "fastapi",
+      "entrypoint": "server:app",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "backend",
+          "format": "url",
+          "env": "BACKEND_URL"
+        }
+      ]
     }
   },
   "rewrites": [
+    {
+      "source": "/remote-mcp",
+      "destination": {
+        "service": "mcp_server"
+      }
+    },
+    {
+      "source": "/remote-mcp/(.*)",
+      "destination": {
+        "service": "mcp_server"
+      }
+    },
     {
       "source": "/auth/(.*)",
       "destination": {
@@ -20,6 +53,12 @@
     },
     {
       "source": "/mcp/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/genie/(.*)",
       "destination": {
         "service": "backend"
       }
@@ -68,12 +107,6 @@
     },
     {
       "source": "/orders/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/genie/(.*)",
       "destination": {
         "service": "backend"
       }
