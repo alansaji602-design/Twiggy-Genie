@@ -1,0 +1,12 @@
+# A local PostgreSQL for development and tests: docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: twiggy
+      POSTGRES_DB: twiggy
+    ports: ["5432:5432"]
+    volumes: ["twiggy-data:/var/lib/postgresql/data"]
+volumes:
+  twiggy-data:

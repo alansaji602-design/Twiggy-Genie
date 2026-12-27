@@ -1,33 +1,23 @@
-﻿# Secrets and environment files
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# JavaScript
+node_modules/
+dist/
+
+# Secrets and local files
 .env
 .env.*
 !.env.example
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-backend/venv/
-
-# Node
-node_modules/
-**/node_modules/
-dist/
-build/
-
-# Local databases and runtime files
+.vercel/
+.local/
 *.db
-*.sqlite
-*.sqlite3
 *.log
-
-# IDE and operating system
+.DS_Store
 .vscode/
 .idea/
-.DS_Store
-Thumbs.db
-
-# Local utility scripts
-reset_password.py

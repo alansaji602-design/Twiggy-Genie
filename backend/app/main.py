@@ -1,69 +1,94 @@
+"""Twiggy backend: the REST API under /api and the MCP server at /mcp, in one app."""
 
-import os
-import sys
-from pathlib import Path
+import logging
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+import anyio
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-# Support running as both `app.main:app` (Vercel / cwd=backend) and `backend.app.main:app` (cwd=repo root)
-_BACKEND_DIR = str(Path(__file__).resolve().parents[1])
-if _BACKEND_DIR not in sys.path:
-    sys.path.insert(0, _BACKEND_DIR)
+from app import db
+from app.api import accounts, genie, shop
+from app.catalog import catalog
+from app.config import settings
+from app.domain.errors import AppError
+from app.mcp_server import http_app, mcp
 
-from app.routes.restaurant_routes import router as restaurant_router
-from app.routes.dish_routes import router as dish_router
-from app.routes.user_routes import router as user_router
-from app.routes.search_routes import router as search_router
-from app.routes.menu_routes import router as menu_router
-from app.routes.cart_routes import router as cart_router
-from app.routes.order_routes import router as order_router
-from app.routes.mcp_bridge_routes import router as mcp_bridge_router
-from app.routes.auth_routes import router as auth_router
-from app.routes.genie_routes import router as genie_router
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+for noisy in ("httpx", "httpx2", "mcp"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+log = logging.getLogger("twiggy")
 
-app = FastAPI(
-    title="Twiggy Commerce API",
-    description="Backend for Twiggy AI Food Ordering",
-    version="1.0.0"
-)
+mcp_app = http_app()
 
-_allowed_origins_env = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173")
-ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in _allowed_origins_env.split(",")
-    if origin.strip() and origin.strip() != "*"
-]
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        await anyio.to_thread.run_sync(catalog)  # connect, create tables, seed, warm the cache
+    except Exception:
+        log.exception("Database is not ready. /api/health will report it.")
+    async with mcp.session_manager.run():
+        yield
+    db.close()
 
-@app.get("/")
-def home():
-    return {
-        "message": "Welcome to Twiggy!",
-        "status": "running"
-    }
 
-@app.get("/health")
-def health_check():
-    return {
-        "status": "healthy",
-        "service": "Twiggy Backend"
-    }
+app = FastAPI(title="Twiggy API", version="2.0.0", lifespan=lifespan,
+              docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 
-app.include_router(restaurant_router)
-app.include_router(dish_router)
-app.include_router(user_router)
-app.include_router(search_router)
-app.include_router(menu_router)
-app.include_router(cart_router)
-app.include_router(order_router)
-app.include_router(mcp_bridge_router)
-app.include_router(auth_router)
-app.include_router(genie_router)
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    return response
+
+
+@app.exception_handler(AppError)
+async def business_error(_: Request, error: AppError) -> JSONResponse:
+    return JSONResponse({"error": error.as_dict()}, status_code=error.status)
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_input(_: Request, error: RequestValidationError) -> JSONResponse:
+    first = error.errors()[0]
+    where = ".".join(str(part) for part in first["loc"] if part != "body")
+    message = f"{where}: {first['msg']}" if where else first["msg"]
+    return JSONResponse({"error": {"code": "BAD_INPUT", "message": message, "next_step": ""}},
+                        status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unexpected(_: Request, error: Exception) -> JSONResponse:
+    log.error("Unhandled error", exc_info=error)
+    return JSONResponse({"error": {"code": "INTERNAL_ERROR", "message": "Something went wrong.",
+                                   "next_step": "Try again in a moment."}}, status_code=500)
+
+
+@app.get("/api/health", tags=["Health"])
+def health() -> JSONResponse:
+    try:
+        with db.transaction() as conn:
+            counts = conn.execute("SELECT (SELECT count(*) FROM restaurants) AS restaurants, "
+                                  "(SELECT count(*) FROM dishes) AS dishes").fetchone()
+    except Exception as error:
+        log.error("Health check failed: %s", error)
+        return JSONResponse({"status": "database unavailable"}, status_code=503)
+    return JSONResponse({"status": "ok", **counts,
+                         "models": [p.model for p in settings.llm_providers] or ["rules only"]})
+
+
+app.include_router(accounts.router)
+app.include_router(shop.router)
+app.include_router(genie.router)
+
+
+@app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE"],
+               include_in_schema=False)
+def unknown_route(path: str):
+    raise AppError("NOT_FOUND", f"There is no /api/{path}.", status=404)
+
+
+app.mount("/", mcp_app)  # last, so it only sees paths the API did not claim
