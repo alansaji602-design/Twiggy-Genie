@@ -1,16 +1,18 @@
+from contextlib import asynccontextmanager
+import os
 
+import httpx2
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel, Field
 
-from backend.app.auth_dependencies import get_current_user_id
+from app.auth_dependencies import get_current_user_id
 
 
 router = APIRouter(prefix="/mcp", tags=["MCP"])
 
-MCP_SERVER_URL = "http://127.0.0.1:8002/mcp"
+MCP_SERVER_URL = os.getenv("MCP_SERVER_URL", "http://127.0.0.1:8002/mcp")
 
 ALLOWED_TOOLS = {
     "search_restaurants",
@@ -34,6 +36,31 @@ USER_SCOPED_TOOLS = {
 }
 
 
+def _get_mcp_auth_headers() -> dict[str, str]:
+    token = os.getenv("MCP_AUTH_TOKEN")
+    if not token:
+        raise HTTPException(
+            status_code=500,
+            detail="MCP authentication token is not configured"
+        )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@asynccontextmanager
+async def _open_mcp_session():
+    headers = _get_mcp_auth_headers()
+    timeout = httpx2.Timeout(30.0, read=300.0)
+
+    async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http_client:
+        async with streamable_http_client(
+            MCP_SERVER_URL,
+            http_client=http_client
+        ) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                yield session
+
+
 class MCPCallRequest(BaseModel):
     tool_name: str
     arguments: dict = Field(default_factory=dict)
@@ -42,24 +69,22 @@ class MCPCallRequest(BaseModel):
 @router.get("/tools")
 async def list_mcp_tools():
     try:
-        async with streamable_http_client(MCP_SERVER_URL) as (
-            read_stream,
-            write_stream
-        ):
-            async with ClientSession(read_stream, write_stream) as session:
-                await session.initialize()
-                result = await session.list_tools()
+        async with _open_mcp_session() as session:
+            result = await session.list_tools()
 
-                return {
-                    "tools": [
-                        {
-                            "name": tool.name,
-                            "description": tool.description,
-                            "inputSchema": tool.inputSchema,
-                        }
-                        for tool in result.tools
-                    ]
-                }
+            return {
+                "tools": [
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "inputSchema": tool.input_schema,
+                    }
+                    for tool in result.tools
+                ]
+            }
+
+    except HTTPException:
+        raise
 
     except Exception as error:
         raise HTTPException(
@@ -88,43 +113,37 @@ async def call_mcp_tool(
         arguments["user_id"] = current_user_id
 
     try:
-        async with streamable_http_client(MCP_SERVER_URL) as (
-            read_stream,
-            write_stream
-        ):
-            async with ClientSession(read_stream, write_stream) as session:
-                await session.initialize()
+        async with _open_mcp_session() as session:
+            result = await session.call_tool(
+                request.tool_name,
+                arguments=arguments
+            )
 
-                result = await session.call_tool(
-                    request.tool_name,
-                    arguments=arguments
-                )
+            if result.is_error:
+                error_text = "MCP tool execution failed"
 
-                if result.is_error:
-                    error_text = "MCP tool execution failed"
-
-                    if result.content:
-                        first_item = result.content[0]
-                        error_text = getattr(
-                            first_item,
-                            "text",
-                            error_text
-                        )
-
-                    raise HTTPException(
-                        status_code=502,
-                        detail=error_text
+                if result.content:
+                    first_item = result.content[0]
+                    error_text = getattr(
+                        first_item,
+                        "text",
+                        error_text
                     )
 
-                return {
-                    "tool": request.tool_name,
-                    "result": [
-                        item.model_dump(mode="json")
-                        if hasattr(item, "model_dump")
-                        else str(item)
-                        for item in result.content
-                    ],
-                }
+                raise HTTPException(
+                    status_code=502,
+                    detail=error_text
+                )
+
+            return {
+                "tool": request.tool_name,
+                "result": [
+                    item.model_dump(mode="json")
+                    if hasattr(item, "model_dump")
+                    else str(item)
+                    for item in result.content
+                ],
+            }
 
     except HTTPException:
         raise

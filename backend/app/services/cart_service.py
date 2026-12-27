@@ -1,5 +1,5 @@
 
-from backend.app.services.dish_service import get_all_dishes
+from app.services.dish_service import get_all_dishes
 
 # Temporary in-memory cart storage
 carts = {}

@@ -2,14 +2,14 @@
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
-from backend.app.services.order_service import (
+from app.services.order_service import (
     preview_order,
     place_order,
     track_order,
     cancel_order
 )
 
-from backend.app.internal_auth import verify_internal_api_key
+from app.internal_auth import verify_internal_api_key
 
 router = APIRouter(
     prefix="/orders",

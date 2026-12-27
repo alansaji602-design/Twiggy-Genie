@@ -1,13 +1,13 @@
 
 from fastapi import APIRouter, HTTPException, status
 
-from backend.app.models.auth import (
+from app.models.auth import (
     RegisterRequest,
     LoginRequest,
     TokenResponse
 )
 
-from backend.app.services.auth_service import (
+from app.services.auth_service import (
     register_user,
     authenticate_user,
     create_access_token

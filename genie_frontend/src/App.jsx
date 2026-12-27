@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import "./App.css";
 
-const API = "http://127.0.0.1:8001";
+const API = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 
 // MCP connection with JWT authentication
 async function callMCP(tool_name, argumentsObj, token) {
@@ -388,12 +388,17 @@ function App() {
     }
   }
 
-  // Chat handler
+  // Chat handler (powered by Gemini via authenticated /genie/chat)
   async function sendMessage(e) {
     e.preventDefault();
 
     const text = message.trim();
     if (!text || loading) return;
+
+    const history = messages.slice(-12).map(item => ({
+      role: item.role,
+      text: item.text
+    }));
 
     setMessages(previous => [
       ...previous,
@@ -401,43 +406,110 @@ function App() {
     ]);
 
     setMessage("");
+    setLoading(true);
 
-    const cities = [
-      "Bengaluru",
-      "Mumbai",
-      "Delhi",
-      "Hyderabad",
-      "Pune",
-      "Chennai"
-    ];
+    try {
+      const response = await fetch(`${API}/genie/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          message: text,
+          history
+        })
+      });
 
-    const city = cities.find(name =>
-      text.toLowerCase().includes(name.toLowerCase())
-    );
+      const data = await response.json();
 
-    if (!city) {
+      if (!response.ok) {
+        throw new Error(data.detail || "Twiggy Genie request failed");
+      }
+
+      const executedTools = Array.isArray(data.executed_tools)
+        ? data.executed_tools
+        : [];
+      const toolResults = Array.isArray(data.tool_results)
+        ? data.tool_results
+        : [];
+
+      if (executedTools.length > 0) {
+        setToolActivity(previous => [
+          ...executedTools
+            .slice()
+            .reverse()
+            .map(item => ({
+              name: item.name,
+              status: item.status || "Completed",
+              id: Date.now() + Math.random()
+            })),
+          ...previous
+        ].slice(0, 8));
+      }
+
+      let latestRestaurants = restaurants;
+      let shouldRefreshCart = false;
+
+      for (const entry of toolResults) {
+        if (entry.status !== "Completed" || !entry.result) continue;
+
+        if (entry.tool === "search_restaurants") {
+          const found = entry.result.restaurants || [];
+          latestRestaurants = found;
+          setRestaurants(found);
+          setSelectedRestaurant(null);
+          setMenu([]);
+        } else if (entry.tool === "get_menu") {
+          const dishes = entry.result.menu || entry.result.dishes || [];
+          const restId = entry.result.restaurant_id;
+          const matchedRestaurant =
+            latestRestaurants.find(r => String(r.id) === String(restId)) ||
+            (selectedRestaurant && String(selectedRestaurant.id) === String(restId)
+              ? selectedRestaurant
+              : restId
+                ? { id: restId, name: restId }
+                : null);
+          setMenu(dishes);
+          if (matchedRestaurant) {
+            setSelectedRestaurant(matchedRestaurant);
+          }
+        } else if (entry.tool === "add_to_cart") {
+          shouldRefreshCart = true;
+          setOrderPreview(null);
+          setOrderMessage("");
+        } else if (entry.tool === "view_cart") {
+          setCart({
+            items: entry.result.items || [],
+            total_items: entry.result.total_items || 0,
+            total_price: entry.result.total_price || 0
+          });
+        } else if (entry.tool === "preview_order") {
+          setOrderPreview(entry.result);
+          setOrderMessage("Please review your order before confirming.");
+        } else if (entry.tool === "track_order") {
+          setCurrentOrder(entry.result.order || entry.result);
+          setOrderMessage("Order details refreshed.");
+        }
+      }
+
+      if (shouldRefreshCart) {
+        await fetchCart();
+      }
+
       setMessages(previous => [
         ...previous,
         {
           role: "assistant",
-          text: "Please mention Bengaluru, Mumbai, Delhi, Hyderabad, Pune or Chennai."
+          text: data.reply || "I completed your request."
         }
       ]);
-      return;
-    }
-
-    setLoading(true);
-    setSelectedRestaurant(null);
-    setMenu([]);
-
-    try {
-      await searchRestaurants(city);
     } catch (error) {
       setMessages(previous => [
         ...previous,
         {
           role: "assistant",
-          text: "I couldn't reach Twiggy MCP. Error: " + error.message
+          text: "Sorry, I couldn't complete that request: " + error.message
         }
       ]);
     } finally {

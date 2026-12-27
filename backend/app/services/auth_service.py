@@ -10,9 +10,14 @@ from jwt.exceptions import PyJWTError
 from pwdlib import PasswordHash
 
 
-# Database location
+# Database location (override with TWIGGY_AUTH_DB_PATH).
+# On Vercel serverless, the project directory is read-only, so fall back to /tmp.
+# WARNING: /tmp SQLite is ephemeral and NOT reliably persisted across cold starts/instances.
 BASE_DIR = Path(__file__).resolve().parents[2]
-DB_PATH = BASE_DIR / "twiggy_auth.db"
+_default_db_dir = Path("/tmp") if os.getenv("VERCEL") else BASE_DIR
+DB_PATH = Path(
+    os.getenv("TWIGGY_AUTH_DB_PATH", str(_default_db_dir / "twiggy_auth.db"))
+)
 
 # Password hashing
 password_hash = PasswordHash.recommended()

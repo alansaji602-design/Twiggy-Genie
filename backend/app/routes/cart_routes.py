@@ -1,9 +1,9 @@
 
 from fastapi import APIRouter, HTTPException, Depends
 
-from backend.app.models.cart import AddToCartRequest
-from backend.app.services.cart_service import add_to_cart, view_cart
-from backend.app.internal_auth import verify_internal_api_key
+from app.models.cart import AddToCartRequest
+from app.services.cart_service import add_to_cart, view_cart
+from app.internal_auth import verify_internal_api_key
 
 
 router = APIRouter(

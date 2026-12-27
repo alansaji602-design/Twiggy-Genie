@@ -1,4 +1,4 @@
-from backend.app.services.dish_service import get_all_dishes
+from app.services.dish_service import get_all_dishes
 
 def get_restaurant_menu(restaurant_id: str):
     """Return all dishes belonging to a restaurant."""

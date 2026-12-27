@@ -1,10 +1,25 @@
 
+import os
 import pandas as pd
 from pathlib import Path
 
 
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-DISH_FILE = PROJECT_DIR / "dataset" / "dishes.csv"
+def _resolve_dish_file() -> Path:
+    env_dir = os.getenv("TWIGGY_DATASET_DIR")
+    candidates = []
+    if env_dir:
+        candidates.append(Path(env_dir) / "dishes.csv")
+    # Repo-root dataset/ (local dev) and backend/dataset/ (Vercel backend service)
+    service_dir = Path(__file__).resolve()
+    candidates.append(service_dir.parents[3] / "dataset" / "dishes.csv")
+    candidates.append(service_dir.parents[2] / "dataset" / "dishes.csv")
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[0]
+
+
+DISH_FILE = _resolve_dish_file()
 
 
 def load_dishes():

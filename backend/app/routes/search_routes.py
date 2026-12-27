@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
-from backend.app.services.search_service import search_restaurants
+from app.services.search_service import search_restaurants
 
 router = APIRouter(
     prefix="/search",

@@ -1,6 +1,6 @@
 
 from fastapi import APIRouter
-from backend.app.models.user import UserProfile
+from app.models.user import UserProfile
 
 router = APIRouter(
     prefix="/users",

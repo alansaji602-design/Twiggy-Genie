@@ -2,7 +2,7 @@
 import uuid
 import time
 
-from backend.app.services.cart_service import carts, view_cart
+from app.services.cart_service import carts, view_cart
 
 # Temporary in-memory storage
 pending_confirmations = {}

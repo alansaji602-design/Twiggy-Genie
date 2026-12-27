@@ -1,11 +1,64 @@
-
+import hmac
 import os
-import httpx
-from mcp.server import MCPServer
 
-BACKEND_URL = "http://127.0.0.1:8001"
+import httpx
+import uvicorn
+from mcp.server import MCPServer
+from mcp.server.auth.middleware.bearer_auth import (
+    BearerAuthBackend,
+    RequireAuthMiddleware,
+)
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from starlette.middleware.authentication import AuthenticationMiddleware
+from starlette.types import Receive, Scope, Send
+
+BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8001").rstrip("/")
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8002"))
 
 mcp = MCPServer("Twiggy Genie")
+
+
+class StaticBearerTokenVerifier(TokenVerifier):
+    """Verify incoming Bearer tokens against MCP_AUTH_TOKEN using constant-time compare."""
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        expected_token = os.getenv("MCP_AUTH_TOKEN")
+        if not expected_token:
+            return None
+
+        if not hmac.compare_digest(token, expected_token):
+            return None
+
+        return AccessToken(
+            token=token,
+            client_id="twiggy-backend",
+            scopes=["mcp:access"],
+        )
+
+
+class _HTTPRequireAuthGate:
+    """Apply RequireAuthMiddleware to HTTP/WebSocket traffic while passing lifespan through."""
+
+    def __init__(self, app, required_scopes: list[str]):
+        self.app = app
+        self.auth_app = RequireAuthMiddleware(app, required_scopes)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            await self.auth_app(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def create_authenticated_app(host: str = HOST):
+    """Build the Streamable HTTP ASGI app protected by MCP_AUTH_TOKEN on every request."""
+    base_app = mcp.streamable_http_app(host=host)
+    protected_app = _HTTPRequireAuthGate(base_app, required_scopes=["mcp:access"])
+    return AuthenticationMiddleware(
+        protected_app,
+        backend=BearerAuthBackend(StaticBearerTokenVerifier()),
+    )
 
 
 def backend_request(method, path, **kwargs):
@@ -150,8 +203,13 @@ def cancel_order(order_id: str, user_id: str):
 
 
 if __name__ == "__main__":
-    mcp.run(
-        transport="streamable-http",
-        host="127.0.0.1",
-        port=8002
+    if not os.getenv("MCP_AUTH_TOKEN"):
+        raise RuntimeError(
+            "MCP_AUTH_TOKEN environment variable is not configured"
+        )
+
+    uvicorn.run(
+        create_authenticated_app(host=HOST),
+        host=HOST,
+        port=PORT,
     )

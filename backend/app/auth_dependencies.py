@@ -2,7 +2,7 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from backend.app.services.auth_service import verify_access_token
+from app.services.auth_service import verify_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
 

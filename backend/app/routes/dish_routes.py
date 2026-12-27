@@ -1,6 +1,6 @@
 
 from fastapi import APIRouter, HTTPException
-from backend.app.services.dish_service import get_all_dishes
+from app.services.dish_service import get_all_dishes
 
 router = APIRouter(
     prefix="/dishes",

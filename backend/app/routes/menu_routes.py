@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from backend.app.services.menu_service import get_restaurant_menu
+from app.services.menu_service import get_restaurant_menu
 
 router = APIRouter(
     prefix="/restaurants",
