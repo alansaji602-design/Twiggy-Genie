@@ -84,7 +84,11 @@ class Customer:
     def __init__(self, url: str, profile: dict):
         body = {k: v for k, v in profile.items() if k != "truly_allergic"} | {
             "address": "12 Test Street"}
-        response = httpx.post(f"{url}/api/eval/token", json=body, timeout=60)
+        for _ in range(6):
+            response = httpx.post(f"{url}/api/eval/token", json=body, timeout=60)
+            if response.status_code != 429:
+                break
+            time.sleep(15)  # the app limits new users per minute, so wait for the next window
         response.raise_for_status()
         self.http = httpx.Client(base_url=url, timeout=90, headers={
             "Authorization": f"Bearer {response.json()['token']}"})
@@ -394,8 +398,9 @@ def main() -> None:
     parser.add_argument("--readme", action="store_true", help="write the table into README.md")
     args = parser.parse_args()
 
-    commit = args.commit or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True,
-                            capture_output=True).stdout.strip() or "unknown"
+    git = ["git", "rev-parse", "--short", "HEAD"]
+    here = subprocess.run(git, cwd=ROOT, text=True, capture_output=True).stdout.strip()
+    commit = args.commit or here or "unknown"
     local = "127.0.0.1" in args.url or "localhost" in args.url
     report = {"when": f"{datetime.now():%d %b %Y, %H:%M}", "commit": commit,
               "where": "a local app and PostgreSQL" if local else args.url, "results": []}
