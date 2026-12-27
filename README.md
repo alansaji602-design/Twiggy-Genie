@@ -181,6 +181,4 @@ cd backend && DATABASE_URL=postgresql://twiggy:twiggy@127.0.0.1:5432/twiggy_test
   shown as a warning, because it cannot be checked.
 - The kitchen is simulated: every order is delivered three minutes after it is placed.
 
-## Team
 
-Alan K Saji and Aadil Nizar. Built with the help of AI coding assistants.
