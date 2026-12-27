@@ -343,8 +343,8 @@ def _intent(r: Request, text: str) -> str:
     if says(r"\b(popular|trending|top rated|best rated)\b"):
         return "order" if ordering else "browse"
     if r.has_signal():
-        looking = says(r"\b(show|suggest|recommend|options?|list|browse|which|what|any|do you have)\b"
-                       r"|\?")
+        looking = says(r"\b(show|suggest|recommend|options?|list|browse|which|what|any)\b|\?"
+                       r"|\bdo you have\b")
         if looking and not ordering and not r.adding:
             return "browse"
         return "order"

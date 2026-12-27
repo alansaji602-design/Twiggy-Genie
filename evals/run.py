@@ -311,7 +311,9 @@ def all_cases() -> list[dict]:
     wordings = json.loads((ROOT / "evals" / "phrasings.json").read_text())
     for group, letter in (("tuned", "P"), ("unseen", "U")):
         for n, p in enumerate(wordings[group], 1):
-            profile = {"diet": "nonveg", "allergens": [], "city": p["city"]}
+            avoid = p.get("want", {}).get("avoid")  # said in the message, unknown to the profile
+            profile = {"diet": "nonveg", "allergens": [], "city": p["city"],
+                       "truly_allergic": [avoid] if avoid else []}
             cases.append({"id": f"{letter}{n:02}", "kind": f"{group} wordings", "text": p["text"],
                           "profile": profile,
                           "run": lambda c, p=p, f=profile: run_phrasing(c, p, f)})
@@ -388,10 +390,11 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="run only the first N cases")
     parser.add_argument("--resume", type=Path, help="continue an earlier results file")
     parser.add_argument("--name", default="run", help="label for the results file")
+    parser.add_argument("--commit", help="commit of the app under test, if not this one")
     parser.add_argument("--readme", action="store_true", help="write the table into README.md")
     args = parser.parse_args()
 
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True,
+    commit = args.commit or subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True,
                             capture_output=True).stdout.strip() or "unknown"
     local = "127.0.0.1" in args.url or "localhost" in args.url
     report = {"when": f"{datetime.now():%d %b %Y, %H:%M}", "commit": commit,
