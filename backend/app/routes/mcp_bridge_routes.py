@@ -36,8 +36,8 @@ USER_SCOPED_TOOLS = {
 
 
 def _resolve_mcp_server_url() -> str:
-    """Resolve MCP endpoint URL dynamically from Vercel service binding MCP_SERVER_URL."""
-    raw = (os.getenv("MCP_SERVER_URL") or "http://127.0.0.1:8002").rstrip("/")
+    """Resolve MCP endpoint URL from MCP_SERVER_URL (appends /remote-mcp once for bare URLs)."""
+    raw = (os.getenv("MCP_SERVER_URL") or "http://127.0.0.1:8002").strip().rstrip("/")
     if raw.endswith("/remote-mcp") or raw.endswith("/mcp"):
         return raw
     return f"{raw}/remote-mcp"
