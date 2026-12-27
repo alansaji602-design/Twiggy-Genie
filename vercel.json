@@ -1,119 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "genie_frontend": {
-      "root": "genie_frontend",
-      "framework": "vite"
-    },
-    "backend": {
-      "root": "backend",
+    "web": { "root": "genie_frontend/", "framework": "vite" },
+    "api": {
+      "root": "backend/",
       "framework": "fastapi",
-      "entrypoint": "app.main:app"
-    },
-    "mcp_server": {
-      "root": "mcp_server",
-      "framework": "fastapi",
-      "entrypoint": "server:app",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "backend",
-          "format": "url",
-          "env": "BACKEND_URL"
-        }
-      ]
+      "entrypoint": "app.main:app",
+      "functions": { "**/*.py": { "maxDuration": 60 } }
     }
   },
   "rewrites": [
-    {
-      "source": "/remote-mcp",
-      "destination": {
-        "service": "mcp_server"
-      }
-    },
-    {
-      "source": "/remote-mcp/(.*)",
-      "destination": {
-        "service": "mcp_server"
-      }
-    },
-    {
-      "source": "/auth/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/mcp/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/genie/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/restaurants",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/restaurants/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/dishes",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/dishes/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/users/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/search/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/cart/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/orders/(.*)",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/health",
-      "destination": {
-        "service": "backend"
-      }
-    },
-    {
-      "source": "/(.*)",
-      "destination": {
-        "service": "genie_frontend"
-      }
-    }
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/mcp", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
   ]
 }
