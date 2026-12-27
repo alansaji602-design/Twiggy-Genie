@@ -239,14 +239,14 @@ def test_model_cannot_order_add_unsafe_food_or_skip_the_search(customer, data, m
     model(("place_order", {"confirmation_id": "x"}), ("add_to_cart", {"dish_id": unsafe["id"]}),
           ("add_to_cart", {"dish_id": "D0001"}), "Your order is placed!")
     c = customer(**MEERA)
-    c.say("get me a tasty dinner")
+    c.say("show me a tasty dinner")
     assert c.orders() == [] and c.cart()["items"] == []
 
 
 def test_model_cannot_go_over_the_price_the_user_said(customer, data, model):
     seen = model(("search_restaurants", {"max_price": 5000}), "Here you go.")
     c = customer(**MEERA)
-    reply = c.say("dinner under 150")
+    reply = c.say("show me dinner under 150")
     assert reply["tools"][-1]["args"]["max_price"] == 150
     assert all(d["price"] <= 150 for d in reply["cards"]["dishes"]["dishes"])
     assert len(seen) == 2
@@ -270,6 +270,34 @@ def test_rules_take_over_when_the_model_fails(customer, model):
     model(NoModelAvailable)
     reply = customer(**MEERA).say("spicy dinner under 300")
     assert reply["done"]["engine"] == "rules" and "preview" in reply["cards"]
+
+
+def test_quota_running_out_halfway_does_not_start_over(customer, model):
+    from app.genie.llm import NoModelAvailable
+    model(("search_restaurants", {"query": "dosa"}),
+          lambda m: ("add_to_cart", {"dish_id": first_dish(m)}), NoModelAvailable)
+    c = customer(**MEERA)
+    reply = c.say("order a dosa")
+    assert "preview" in reply["cards"] and not reply["done"]["asked"]
+    assert len(c.cart()["items"]) == 1
+
+
+@pytest.mark.parametrize("script", [
+    [("ask_user", {"question": "Which cuisine?"})],
+    ["Sure, what would you like?"],
+    [("search_restaurants", {"query": "dosa"}), "Here are some options."]])
+def test_a_clear_order_ends_with_a_preview_even_if_the_model_stalls(customer, model, script):
+    model(*script)
+    c = customer(**MEERA)
+    reply = c.say("order something spicy under 300")
+    assert "preview" in reply["cards"] and not reply["done"]["asked"] and c.orders() == []
+
+
+def test_model_guessing_a_restaurant_id_does_no_harm(customer, model):
+    model(("search_restaurants", {"query": "dosa"}),
+          lambda m: ("add_to_cart", {"dish_id": first_dish(m), "restaurant_id": "R9999"}))
+    reply = customer(**MEERA).say("order a dosa")
+    assert "preview" in reply["cards"] and all(t["ok"] for t in reply["tools"])
 
 
 def test_next_provider_is_tried_after_a_quota_error():

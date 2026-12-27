@@ -104,6 +104,8 @@ class Turn:
         try:
             return await self._ask_model()
         except llm.NoModelAvailable:
+            if self.cart_changed:  # the quota ran out after a dish was added: finish, not restart
+                return await self._preview("This is what I have added so far." if r.extra else "")
             if r.intent == "unclear":
                 return await self._clarify_or_choose()
             return await (self._browse() if r.intent == "browse" else self._order())
@@ -381,6 +383,10 @@ class Turn:
         if not self.state.get("asked"):
             tools.append(ASK_USER_TOOL)
 
+        # A clear order must end with an order to confirm, whatever the model decides to say.
+        r = self.request
+        clear = (r.intent == "order" and "?" not in self.message and bool(
+            r.dish or r.cuisine or r.max_price or r.max_eta or r.min_spice > 0 or r.max_spice < 5))
         text, found = "", None
         for _ in range(MAX_MODEL_STEPS):
             self.emit("status", {"text": "Thinking"})
@@ -394,6 +400,8 @@ class Turn:
             for call in calls:
                 name, args = call["function"]["name"], _arguments(call)
                 if name == "ask_user":
+                    if clear:
+                        return await (self._preview() if self.cart_changed else self._order())
                     return self._question(str(args.get("question") or CLARIFY)[:300])
                 result = await self._model_tool(name, args)
                 if name == "search_restaurants" and result.get("restaurants"):
@@ -402,6 +410,8 @@ class Turn:
                                  "content": json.dumps(_compact(result))})
         if self.cart_changed:
             return await self._preview()
+        if clear:
+            return await self._order()
         if found:
             self._show_dishes(found)
         return self._grounded(text, found)
@@ -416,6 +426,7 @@ class Turn:
                 if limit:
                     args[key] = min(args.get(key) or limit, limit)
         if name == "add_to_cart":
+            args.pop("restaurant_id", None)  # the dish decides the restaurant; models guess ids
             dish = catalog().dishes.get(str(args.get("dish_id")))
             if dish and dish["id"] not in self.state.get("shown", []):
                 return {"ok": False, "error": {"code": "SEARCH_FIRST", "message":
