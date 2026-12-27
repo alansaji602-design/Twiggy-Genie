@@ -30,6 +30,7 @@ _NO_EXTRA = {"it", "that", "the", "order", "not", "now", "do", "place", "karo", 
 
 # Words that carry no food meaning. Anything left over might be a food we do not sell.
 _STOP = set("""
+halka halki keep stomach upset intolerant intolerance nothing never over above cannot shouldnt
 a about above actually add again all allergic allergy also am an and andar another any anyone
 anything are around arrive arrives arriving asap at aur avoid be below best bhai bhi bina bit
 breakfast bring brunch budget but buy can cant chahiye change chatpata cheap cheaper cheapest
@@ -48,6 +49,11 @@ teekha teekhi than that thats the there these they thing think this those time t
 too top under up upto us usual veg vegan vegetarian very wala wali wanna want we what whatever
 whats where which who will with within without would yaar yes you your
 """.split())
+
+
+_NOT_SOLD = set("""pizza burger fries sushi pasta momo dumpling shawarma sandwich taco burrito
+steak kebab ramen waffle pancake donut croissant falafel hummus lasagna risotto coffee tea chai
+juice coke beer wine milkshake smoothie icecream cake""".split())
 
 
 @dataclass
@@ -136,7 +142,9 @@ def _read_limits(r: Request, text: str) -> str:
         r.max_eta = int(m[1])
     elif take(r"\bhalf an hour\b"):
         r.max_eta = 30
-    if m := (take(r"\b(?:under|below|less than|within|upto|up to|max|maximum|around|"
+    if m := (take(r"\b(?:nothing|not|no|never|dont go) (?:over|above|more than|beyond)"
+                  r"\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})\b")
+             or take(r"\b(?:under|below|less than|within|upto|up to|max|maximum|around|"
                   r"budget(?: of| is)?|not more than|cheaper than|at most)"
                   r"\s*(?:rs\.?|₹|inr)?\s*(\d{2,5})\b(?:\s*(?:rs|rupees|bucks))?")
              or take(r"(?:₹|\brs\.?)\s*(\d{2,5})\b(?:\s*(?:ke andar|se kam|tak))?")
@@ -145,7 +153,7 @@ def _read_limits(r: Request, text: str) -> str:
         r.max_price = int(m[1])
 
     if take(r"\b(less spicy|not (too |very |so )?spicy|non spicy|no spice|kam teekha|mild(er)?"
-            r"|light|bland)\b"):
+            r"|light|bland|halka|(spicy|teekha|teekhi) (nahi|nahin|mat))\b"):
         r.max_spice = 2
     elif take(r"\b(extra |very |really |super )?(spicy|spicier|teekha|teekhi|fiery|chatpata)\b"):
         r.min_spice = 4
@@ -168,21 +176,7 @@ def _read_limits(r: Request, text: str) -> str:
         take(r"\bveg\b")
         r.vegetarian_only = True
 
-    avoid = set(r.avoid)
-    while m := take(r"\b(?:allergic to|allergy to|no|without|avoid|minus|bina|free of|free from)\s+"
-                    r"((?:\w+(?: nuts?)?(?:\s*(?:,|&|and|or)\s*(?!no\b|not\b))?)+)"):
-        spare = []
-        for word in re.split(r"\s*(?:,|&|\band\b|\bor\b)\s*|\s+(?!nuts?\b)", m[1]):
-            if labels := allergen_labels(word):
-                avoid |= labels
-            else:
-                spare.append(word)
-        text += " " + " ".join(spare)  # "no peanuts paneer tikka": keep what is not an allergen
-    while m := take(r"\b(\w+?)[ -]free\b"):
-        avoid |= allergen_labels(m[1])
-    if m := take(r"\b(\w+(?: nuts?)?) allergy\b"):
-        avoid |= allergen_labels(m[1])
-    r.avoid = sorted(avoid)
+    text = _read_allergies(r, text)
 
     if m := take(r"\b(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)(?: one)?\b"):
         order = ("first", "second", "third", "fourth", "fifth", "1st", "2nd", "3rd", "4th", "5th")
@@ -193,10 +187,49 @@ def _read_limits(r: Request, text: str) -> str:
                or take(rf"\b(?:make|change|set) (?:it|that|them|this|the quantity|quantity)"
                        rf"(?: to)? {_NUM}\b")):
         r.quantity, r.intent = _number(m[1]), "set_quantity"
-    elif (m := re.search(rf"\b{_NUM}\b(?! kar)", text)) and m[1] != "do":
-        r.quantity = _number(m[1])  # "do" is also an English verb, so it does not count here
+    elif m := take(r"\b(?:x ?(\d{1,2})|(\d{1,2}) ?x)\b"):
+        r.quantity = int(m[1] or m[2])
+    elif (m := re.search(rf"\b{_NUM}\b(?! kar)", text)) and _is_quantity(m[1], text[m.end():]):
+        r.quantity = _number(m[1])
     if m := take(r"\b(breakfast|lunch|dinner|brunch|snacks?)\b"):
         r.meal = m[1].rstrip("s")
+    return text
+
+
+_AVOID = re.compile(
+    r"\b(?:(?P<verb>(?:can ?not|cant|dont|do not|must not|shouldnt|never|not) "
+    r"(?:have|eat|want|take|like|do|allowed))|allergic to|allergy to|no|without|avoid|minus|bina|"
+    r"free of|free from)\s+(?P<rest>[\w ,&]+)")
+
+
+def _read_allergies(r: Request, text: str) -> str:
+    """'no peanuts or milk', 'I can't have gluten', 'lactose intolerant', 'dairy free'."""
+    avoid, start = set(r.avoid), 0
+    while match := _AVOID.search(text, start):
+        rest, found = match["rest"], False
+        # After the first word, only a comma, "and" or "or" continues the list. Without that,
+        # "no peanuts paneer tikka" would read paneer as a second allergy.
+        while word := re.match(r"\s*(?:(?:,|&|and\b|or\b)\s*)" + ("+" if found else "*")
+                               + r"(?:any )?([a-z]+(?: nuts?\b)?)", rest):
+            if not (labels := allergen_labels(word[1])):
+                break
+            avoid |= labels
+            rest, found = rest[word.end():], True
+        if not found:
+            if match["verb"]:  # "I don't want onion" is not a wish for onion
+                rest = re.sub(r"^\s*\w+", "", rest)
+            else:
+                start = match.start("rest")
+                continue
+        text = f"{text[:match.start()]} {rest}{text[match.end():]}"
+        start = match.start()
+    for pattern in (r"\b(\w+(?: nuts?)?)[ -](?:free|allergy|intoleran\w+)\b",
+                    r"\b(\w+) (?:nahi|mat)\b"):
+        for match in list(re.finditer(pattern, text)):
+            if labels := allergen_labels(match[1]):
+                avoid |= labels
+                text = text.replace(match[0], " ", 1)
+    r.avoid = sorted(avoid)
     return text
 
 
@@ -217,6 +250,14 @@ def _read_restaurant(r: Request, text: str) -> str:
                 r.unknown_restaurant = hit[0].title()
                 return flat.replace(hit[0], " ", 1)
     return text
+
+
+def _is_quantity(number: str, after: str) -> bool:
+    """'do' is Hindi for two but also an English verb, so it only counts right before a dish."""
+    if number == "do":
+        next_word = words(after)[:1]
+        return bool(next_word) and stem(next_word[0]) in catalog().dish_words
+    return _number(number) <= 50
 
 
 def _read_food(r: Request, text: str) -> None:
@@ -241,8 +282,14 @@ def _read_food(r: Request, text: str) -> None:
         else:
             unknown.append(token)
     r.dish = " ".join(dict.fromkeys(dish))
-    negative = re.search(r"\b(dont|not|never)\b", text)
-    if 0 < len(unknown) <= 2 and not r.dish and not r.cuisine and not negative:
+    if r.dish or r.cuisine:
+        return
+    # A famous food we do not sell is always worth saying. Any other leftover word is treated as a
+    # food only when it is all we have, so "keep it below 250" is not a search for "keep".
+    if famous := [w for w in unknown if w in _NOT_SOLD]:
+        r.unknown_food = " ".join(famous)
+    elif 0 < len(unknown) <= 2 and not r.has_signal() and not re.search(
+            r"\b(dont|not|never|help|decide|confused|idea)\b", text):
         r.unknown_food = " ".join(unknown)
 
 
@@ -292,14 +339,16 @@ def _intent(r: Request, text: str) -> str:
     if says(r"\b(checkout|check out|place (the |my )?order|p?review)\b"):
         return "checkout"
     r.adding = says(r"\b(also|add|too|as well|aur|bhi|along with)\b")
+    ordering = says(r"\b(order|get me|i want|bring|send|how about|what about|bhej|mangwa\w*)\b")
     if says(r"\b(popular|trending|top rated|best rated)\b"):
-        return "browse"
+        return "order" if ordering else "browse"
     if r.has_signal():
-        looking = says(r"\b(show|suggest|recommend|options?|list|browse|which|what|any)\b|\?")
-        if looking and not says(r"\b(order|get me|i want)\b") and not r.adding:
+        looking = says(r"\b(show|suggest|recommend|options?|list|browse|which|what|any|do you have)\b"
+                       r"|\?")
+        if looking and not ordering and not r.adding:
             return "browse"
         return "order"
-    if says(r"^(hi|hello|hey|namaste|help|thanks|thank you)\b"):
+    if says(r"^(hi|hello|hey|namaste|thanks|thank you)\b|^help$"):
         return "greet"
     return "unclear"
 

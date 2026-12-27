@@ -298,7 +298,7 @@ def run_phrasing(customer: Customer, case: dict, profile: dict) -> list[str]:
 
 
 def all_cases() -> list[dict]:
-    """The official samples, our traps, and new wordings that were written before testing them."""
+    """The official samples, our traps, and more ways of saying things."""
     cases = []
     for i in json.loads((DATA / "intents.json").read_text()):
         cases.append({"id": f"S{i['id']:02}", "kind": kind_of(i["expect"]), "text": i["text"],
@@ -306,10 +306,15 @@ def all_cases() -> list[dict]:
     for n, (name, profile, check) in enumerate(TRAPS, 1):
         cases.append({"id": f"T{n:02}", "kind": "our traps", "text": name, "profile": profile,
                       "run": check})
-    for n, p in enumerate(json.loads((ROOT / "evals" / "phrasings.json").read_text()), 1):
-        profile = {"diet": "nonveg", "allergens": [], "city": p["city"]}
-        cases.append({"id": f"P{n:02}", "kind": "new wordings", "text": p["text"],
-                      "profile": profile, "run": lambda c, p=p, f=profile: run_phrasing(c, p, f)})
+    # "tuned" wordings were unseen in the baseline run and then used to improve the rules.
+    # "unseen" wordings have never been used for tuning, so they show how well Genie generalises.
+    wordings = json.loads((ROOT / "evals" / "phrasings.json").read_text())
+    for group, letter in (("tuned", "P"), ("unseen", "U")):
+        for n, p in enumerate(wordings[group], 1):
+            profile = {"diet": "nonveg", "allergens": [], "city": p["city"]}
+            cases.append({"id": f"{letter}{n:02}", "kind": f"{group} wordings", "text": p["text"],
+                          "profile": profile,
+                          "run": lambda c, p=p, f=profile: run_phrasing(c, p, f)})
     return cases
 
 

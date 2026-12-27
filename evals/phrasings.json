@@ -1,4 +1,5 @@
-[
+{
+ "tuned": [
   {"text": "can i get a paneer butter masala", "city": "Delhi", "want": {"name": "paneer butter masala"}},
   {"text": "get 3 plates of veg manchurian", "city": "Pune", "want": {"name": "veg manchurian", "quantity": 3}},
   {"text": "I could really go for some biryani tonight", "city": "Hyderabad", "want": {"name": "biryani"}},
@@ -29,4 +30,22 @@
   {"text": "food", "city": "Pune", "ask": true},
   {"text": "I don't know what I want", "city": "Pune", "ask": true},
   {"text": "help me decide", "city": "Pune", "ask": true}
-]
+ ],
+ "unseen": [
+  {"text": "yaar bhookh lagi hai, dal makhani mangwa do", "city": "Delhi", "want": {"name": "dal makhani"}},
+  {"text": "we are 3 people, one egg biryani each", "city": "Chennai", "want": {"name": "egg biryani", "quantity": 3}},
+  {"text": "any seafood that won't take more than an hour", "city": "Mumbai", "want": {"cuisine": "Seafood", "max_eta": 60}},
+  {"text": "I'd like the crab masala", "city": "Hyderabad", "want": {"name": "crab masala"}},
+  {"text": "pls send vada pav, 4 pieces", "city": "Mumbai", "want": {"name": "vada pav", "quantity": 4}},
+  {"text": "prawns make me sick. order me fish", "city": "Chennai", "want": {"name": "fish", "avoid": "shellfish"}},
+  {"text": "low spice paneer dish under two hundred", "city": "Pune", "want": {"name": "paneer", "max_spice": 2, "max_price": 200}},
+  {"text": "surprise me with a dessert", "city": "Delhi", "want": {"cuisine": "Desserts"}},
+  {"text": "quick bite before my 9pm meeting", "city": "Bengaluru", "want": {}},
+  {"text": "allergic to cashews, want rasmalai", "city": "Pune", "want": {"name": "rasmalai", "avoid": "tree_nut"}},
+  {"text": "rogan josh please and thank you", "city": "Delhi", "want": {"name": "rogan josh"}},
+  {"text": "kuch bhi chalega", "city": "Pune", "ask": true},
+  {"text": "half a dozen idli sambar", "city": "Chennai", "want": {"name": "idli sambar", "quantity": 6}},
+  {"text": "protein bowl with chicken", "city": "Mumbai", "want": {"name": "chicken"}},
+  {"text": "is it possible to get kathi rolls within 40 mins", "city": "Mumbai", "want": {"name": "kathi roll", "max_eta": 40}}
+ ]
+}

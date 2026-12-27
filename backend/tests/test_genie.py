@@ -316,3 +316,32 @@ def test_opening_suggestions_can_really_be_ordered(customer, profile):
     for idea in start["suggestions"]:
         assert "preview" in c.say(idea)["cards"], idea
         c.say("clear my cart")
+
+
+@pytest.mark.parametrize("text, avoid, dish", [
+    ("I can't have gluten. what about some chicken", ["gluten"], "chicken"),
+    ("I don't eat egg, fried rice please", ["egg"], "fried rice"),
+    ("no peanuts paneer tikka", ["peanut"], "paneer tikka"),
+    ("dal without butter or cream", ["dairy"], "dal"),
+    ("lactose intolerant here, order me a dosa", ["dairy"], "dosa"),
+    ("egg nahi, fried rice bhej do", ["egg"], "fried rice"),
+    ("tree nut allergy, masala dosa", ["tree_nut"], "masala dosa"),
+])
+def test_ways_people_state_an_allergy(base_url, text, avoid, dish):
+    """Found by the evals: 'I can't have gluten' was once not understood as an allergy."""
+    request = parse(text)
+    assert request.avoid == avoid and request.dish == dish
+
+
+@pytest.mark.parametrize("text, fields", [
+    ("order something popular for dinner", {"intent": "order"}),
+    ("something fiery but keep it below 250", {"max_price": 250, "unknown_food": ""}),
+    ("south indian breakfast, nothing over 300", {"max_price": 300, "quantity": None}),
+    ("teekha nahi, halka khana chahiye", {"max_spice": 2, "min_spice": 0, "dish": ""}),
+    ("chole bhature x2", {"quantity": 2}), ("mujhe do masala dosa chahiye", {"quantity": 2}),
+    ("I want pizza under 300", {"unknown_food": "pizza"}),
+    ("help me decide", {"intent": "unclear"}),
+])
+def test_wordings_that_failed_in_the_first_eval_run(base_url, text, fields):
+    request = parse(text)
+    assert {name: getattr(request, name) for name in fields} == fields
